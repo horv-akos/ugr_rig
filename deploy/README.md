@@ -24,6 +24,16 @@ cd ~ && git clone https://github.com/horv-akos/ugr_rig.git ugr_rig
 The repository is public, so the clone needs no key. A reinstalled Pi has a new SSH host key:
 on the laptop, `ssh-keygen -R ugr-rig` (and `-R` its old IP) before the first `ssh`.
 
+The camera's USB node is root's until a udev rule gives it to `plugdev` (without it
+`ugrctl camera info` fails with `[-7] I/O problem` and works under `sudo`):
+
+```
+sudo cp ~/ugr_rig/deploy/ugr-camera.rules /etc/udev/rules.d/60-ugr-camera.rules
+sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=usb
+```
+
+Replug the camera if it was already connected.
+
 If `~/ugr_data` was copied off before the reinstall, put it back now: it holds the position
 and camera profiles, the calibrations and the studies. `config/*.toml` come with the repo.
 
@@ -65,9 +75,10 @@ serial port hardware **Yes**. Reboot. `/dev/serial0` should now point at `ttyAMA
 
 ## 3. pigpio
 
-`pigpiod` must run with `-t 1` (PCM clock). Check whether the OS offers it:
-`apt policy pigpio`. If not, build it from source (github.com/joan2937/pigpio; `make`,
-`sudo make install`, which puts the daemon in `/usr/local/bin`).
+`pigpiod` must run with `-t 1` (PCM clock). Raspberry Pi OS Bookworm ships it
+(`apt policy pigpio`: 1.79, installed, daemon in `/usr/bin`), which the unit assumes. Built
+from source instead (github.com/joan2937/pigpio; `make`, `sudo make install`), the daemon is in
+`/usr/local/bin`: change `ExecStart` in the unit to match, or it fails to start.
 
 ```
 cd ~/ugr_rig

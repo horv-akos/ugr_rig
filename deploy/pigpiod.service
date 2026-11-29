@@ -7,8 +7,8 @@ Description=pigpio daemon (DMA step pulses for the pan-tilt head)
 
 [Service]
 Type=forking
-ExecStart=/usr/local/bin/pigpiod -t 1 -l
-# If pigpio came from apt instead of a source build, it lives in /usr/bin.
+ExecStart=/usr/bin/pigpiod -t 1 -l
+# From apt (Bookworm). A source build puts the daemon in /usr/local/bin instead.
 
 [Install]
 WantedBy=multi-user.target

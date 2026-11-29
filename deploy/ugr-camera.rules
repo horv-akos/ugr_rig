@@ -1,0 +1,7 @@
+# /etc/udev/rules.d/60-ugr-camera.rules
+#
+# Gives Canon USB devices (the 2000D, vendor 04a9) to the group plugdev. The gphoto2 wheel bundles
+# libgphoto2 but no udev rules, and the OS's rules (uaccess) only cover a user at the desktop's
+# seat: over SSH and in ugr-rig.service the camera's node stays root's and connect() fails
+# with [-7] I/O problem, while sudo works (2026-11-29). deploy/README.md §1.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="04a9", MODE="0660", GROUP="plugdev"
