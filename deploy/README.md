@@ -9,12 +9,23 @@ Wiring and power-up order: `docs/CONNECTIONS.md`.
 Raspberry Pi OS, 64-bit: Lite, or the desktop image when a screen at the site is wanted.
 Check with `dpkg --print-architecture` (must say `arm64`).
 
-Create the user `ugr` (or change the paths in `ugr-rig.service` and the user in
-`ugr-shutdown.sudoers`), enable SSH.
+In Raspberry Pi Imager's OS customisation: hostname `ugr-rig`, the user, SSH on, and the
+WiFi you are at now (it is the network the Pi gets its packages and Tailscale over). The unit
+files assume the user `ugr`; with another user (the first install used `admin`) §6 rewrites
+them. Below, `$USER` is whoever you log in as.
 
 ```
-sudo usermod -aG dialout,plugdev,gpio ugr   # UART, camera USB, GPIO
+sudo apt update && sudo apt full-upgrade -y
+sudo apt install -y git python3-venv
+sudo usermod -aG dialout,plugdev,gpio $USER   # UART, camera USB, GPIO; log out and in again
+cd ~ && git clone https://github.com/horv-akos/ugr_rig.git ugr_rig
 ```
+
+The repository is public, so the clone needs no key. A reinstalled Pi has a new SSH host key:
+on the laptop, `ssh-keygen -R ugr-rig` (and `-R` its old IP) before the first `ssh`.
+
+If `~/ugr_data` was copied off before the reinstall, put it back now: it holds the position
+and camera profiles, the calibrations and the studies. `config/*.toml` come with the repo.
 
 ### Desktop image only
 
@@ -59,14 +70,17 @@ serial port hardware **Yes**. Reboot. `/dev/serial0` should now point at `ttyAMA
 `sudo make install`, which puts the daemon in `/usr/local/bin`).
 
 ```
+cd ~/ugr_rig
 sudo cp deploy/pigpiod.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now pigpiod
 ```
 
 ## 4. The code
 
+Cloned in §1. Then:
+
 ```
-cd ~ && git clone <this repository> ugr_rig && cd ugr_rig
+cd ~/ugr_rig
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m pytest -q tests/
 .venv/bin/python -m tools.mountctl --backend sim selftest
@@ -91,40 +105,86 @@ drivers actually hold. If it says a driver does not answer: motor rail on? seria
 
 ## 6. The service
 
+The unit and the sudoers file name the user `ugr` and `/home/ugr`; these lines install them
+for whoever runs them (for `ugr` they are a plain copy):
+
 ```
-sudo cp deploy/ugr-rig.service /etc/systemd/system/
-sudo install -m 0440 deploy/ugr-shutdown.sudoers /etc/sudoers.d/ugr-shutdown
+cd ~/ugr_rig
+sed -e "s/^User=ugr$/User=$USER/" -e "s/^Group=ugr$/Group=$(id -gn)/" -e "s#/home/ugr/#$HOME/#g" \
+  deploy/ugr-rig.service | sudo tee /etc/systemd/system/ugr-rig.service > /dev/null
+sed "s/^ugr /$USER /" deploy/ugr-shutdown.sudoers > /tmp/ugr-shutdown
+sudo install -m 0440 /tmp/ugr-shutdown /etc/sudoers.d/ugr-shutdown
 sudo visudo -c                      # must say the files parse; a broken sudoers locks sudo out
+grep -E "^(User|Group|WorkingDirectory|ExecStart)" /etc/systemd/system/ugr-rig.service
 sudo systemctl daemon-reload && sudo systemctl enable --now ugr-rig
 journalctl -u ugr-rig -f            # prints the URLs it answers on
 ```
 
-The sudoers file lets user `ugr` run exactly `systemctl poweroff` and nothing else: the
+The sudoers file lets the rig's user run exactly `systemctl poweroff` and nothing else: the
 Home page's **Shut down** button. Use it before switching the bench supply off; cutting power
 under a running Pi can corrupt the SD card. The button is refused while the head moves, a
 study records or analysis runs.
 
 ## 7. The Pi's own WiFi
 
-With NetworkManager (the default on current Raspberry Pi OS):
+The Pi has one radio, so wlan0 is either a client of a known WiFi or the rig's access point,
+never both. The setup: join a known WiFi when one is in range (internet, Tailscale, updates),
+otherwise start its own. NetworkManager picks by `autoconnect-priority`, highest first; the
+access point is always "available", so it gets the lowest.
 
 ```
 sudo nmcli con add type wifi ifname wlan0 con-name ugr-ap autoconnect yes ssid UGR-RIG \
   802-11-wireless.mode ap 802-11-wireless.band bg ipv4.method shared \
-  wifi-sec.key-mgmt wpa-psk wifi-sec.psk "<a passphrase of your choice>"
-sudo nmcli con up ugr-ap
+  wifi-sec.key-mgmt wpa-psk wifi-sec.psk "<a passphrase of your choice>" \
+  connection.autoconnect-priority 0
+nmcli -f NAME,TYPE,AUTOCONNECT,AUTOCONNECT-PRIORITY con show
+sudo nmcli con mod "<the known WiFi's connection>" connection.autoconnect-priority 10
 ```
 
-`ipv4.method shared` hands out addresses; the Pi is then `10.42.0.1`, so the pages are at
-`http://10.42.0.1:8000/`. Keep an Ethernet cable for SSH while setting this up: once wlan0 is an
-access point it no longer joins your normal network.
+Imager's WiFi shows up as `preconfigured`. More known networks (the site's, a phone hotspot):
+`sudo nmcli dev wifi connect "<SSID>" password "<pass>"`, then give them priority 10 too.
+Don't `con up ugr-ap` over an SSH session on WiFi: it drops that session. To try the access
+point, reboot out of range of the known networks (or with them switched off), join `UGR-RIG`
+from the laptop and `ssh <user>@10.42.0.1`.
+
+`ipv4.method shared` hands out addresses; on its own network the Pi is `10.42.0.1`, so the
+pages are at `http://10.42.0.1:8000/`. On a known WiFi they are at `http://ugr-rig.local:8000/`
+(or the IP the server prints). Once the access point is up, NetworkManager does not go back to a
+known WiFi on its own: `sudo nmcli con up "<connection>"`, or reboot near it.
+
+### 7.1 Tailscale
+
+For SSH and the pages from anywhere, while the Pi is on a known WiFi or Ethernet. On its own
+access point it has no internet, so Tailscale is down there; use `10.42.0.1`.
+
+```
+curl -fsSL https://tailscale.com/install.sh | sh
+sudo tailscale up                    # prints a login link; open it on the laptop and log in
+tailscale status && tailscale ip -4
+```
+
+A reinstalled Pi is a new machine to Tailscale. In the admin console (Machines), delete the old
+`ugr-rig` first, or the new one is named `ugr-rig-1`, and switch key expiry off for the new one
+so it does not drop out after months. Then `ssh <user>@ugr-rig` and `http://ugr-rig:8000/home`
+from any machine on the tailnet. `sudo tailscale up --ssh` lets Tailscale handle SSH
+itself instead of the Pi's sshd; plain sshd over the tailnet works as well.
+
+### 7.2 Updating the code
+
+```
+cd ~/ugr_rig && git pull
+.venv/bin/pip install -r requirements.txt    # when requirements.txt changed
+sudo systemctl restart ugr-rig                # loses the head's position: re-zero after
+```
+
+When a file in `deploy/` changed, install it again as in its section (§6 for the unit).
 
 ## 8. Keeping the Pi alive
 
 Added after the rig froze following hours of running (2026-11-26). Three pieces, untried on the Pi:
 
 ```
-sudo cp deploy/ugr-rig.service /etc/systemd/system/            # with the memory cap
+# the memory cap is in the unit §6 installed
 sudo mkdir -p /etc/systemd/system.conf.d /etc/systemd/journald.conf.d /var/log/journal
 sudo cp deploy/ugr-watchdog.conf /etc/systemd/system.conf.d/
 sudo cp deploy/ugr-journald.conf /etc/systemd/journald.conf.d/90-ugr-persistent.conf
