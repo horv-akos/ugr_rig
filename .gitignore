@@ -38,5 +38,6 @@ sessions/
 *.swp
 .DS_Store
 CLAUDE.md
+.claude/
 Thumbs.db
 desktop.ini
